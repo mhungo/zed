@@ -187,6 +187,7 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    sidebar::init_orcal(cx);
     #[cfg(target_os = "macos")]
     cx.on_action(|_: &Hide, cx| cx.hide());
     #[cfg(target_os = "macos")]
@@ -437,7 +438,8 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
     init_reduce_motion(cx);
     init_global_config_error_notifications(cx);
 
-    cx.observe_new(|_multi_workspace: &mut MultiWorkspace, window, cx| {
+    cx.observe_new(|multi_workspace: &mut MultiWorkspace, window, cx| {
+        multi_workspace.enable_orcal_projects();
         let Some(window) = window else {
             return;
         };
@@ -445,8 +447,8 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         #[cfg(feature = "track-project-leak")]
         {
             let multi_workspace_handle = cx.weak_entity();
-            let workspace_handle = _multi_workspace.workspace().downgrade();
-            let project_handle = _multi_workspace.workspace().read(cx).project().downgrade();
+            let workspace_handle = multi_workspace.workspace().downgrade();
+            let project_handle = multi_workspace.workspace().read(cx).project().downgrade();
             let window_id_2 = window.window_handle().window_id();
             cx.on_window_closed(move |cx, window_id| {
                 let multi_workspace_handle = multi_workspace_handle.clone();
@@ -534,8 +536,11 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         cx.defer(move |cx| {
             window_handle
                 .update(cx, |_, window, cx| {
-                    let sidebar =
-                        cx.new(|cx| Sidebar::new(multi_workspace_handle.clone(), window, cx));
+                    let sidebar = cx.new(|cx| {
+                        let mut sidebar = Sidebar::new(multi_workspace_handle.clone(), window, cx);
+                        sidebar.enable_orcal(window, cx);
+                        sidebar
+                    });
                     multi_workspace_handle.update(cx, |multi_workspace, cx| {
                         multi_workspace.register_sidebar(sidebar, cx);
                     });

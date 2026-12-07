@@ -107,6 +107,8 @@ pub struct MultiWorkspaceState {
     pub project_groups: Vec<SerializedProjectGroup>,
     #[serde(default)]
     pub sidebar_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orcal_local_projects: Vec<Vec<PathBuf>>,
 }
 
 /// The serialized state of a single MultiWorkspace window from a previous session:

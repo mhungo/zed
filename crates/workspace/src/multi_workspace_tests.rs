@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::item::test::TestItem;
@@ -151,6 +151,77 @@ async fn test_multi_workspace_collapses_when_agent_is_disabled(cx: &mut TestAppC
         assert!(!multi_workspace.sidebar_open());
         assert_eq!(multi_workspace.workspaces().count(), 1);
         assert!(multi_workspace.project_group_keys().is_empty());
+    });
+}
+
+#[gpui::test]
+async fn test_orcal_keeps_projects_when_ai_is_disabled(cx: &mut TestAppContext) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree("/root_a", json!({ "a.txt": "" })).await;
+    fs.insert_tree("/root_b", json!({ "b.txt": "" })).await;
+    let project_a = Project::test(fs.clone(), ["/root_a".as_ref()], cx).await;
+    let project_b = Project::test(fs, ["/root_b".as_ref()], cx).await;
+    let (multi_workspace, cx) = setup_multi_workspace(&[project_a, project_b], cx);
+
+    multi_workspace.update(cx, |multi_workspace, _| {
+        multi_workspace.enable_orcal_projects();
+    });
+    cx.update(|_, cx| {
+        DisableAiSettings::override_global(DisableAiSettings { disable_ai: true }, cx);
+    });
+    cx.run_until_parked();
+
+    multi_workspace.update_in(cx, |multi_workspace, window, cx| {
+        assert!(!MultiWorkspace::agent_sidebar_enabled(cx));
+        assert!(multi_workspace.multi_workspace_enabled(cx));
+        assert!(multi_workspace.sidebar_open());
+        multi_workspace.close_sidebar(window, cx);
+        let first = multi_workspace.workspace().clone();
+        let second = multi_workspace
+            .workspaces()
+            .find(|workspace| *workspace != &first)
+            .expect("second project is retained")
+            .clone();
+        multi_workspace.activate(second, None, window, cx);
+        assert_eq!(multi_workspace.previous_local_workspace(cx), Some(first));
+        assert_eq!(multi_workspace.workspaces().count(), 2);
+    });
+}
+
+#[gpui::test]
+async fn test_orcal_restores_project_without_activating_it(cx: &mut TestAppContext) {
+    init_test(cx);
+    let fs = FakeFs::new(cx.executor());
+    cx.update(|cx| <dyn Fs>::set_global(fs.clone(), cx));
+    fs.insert_tree("/root_a", json!({ "a.txt": "" })).await;
+    fs.insert_tree("/root_b", json!({ "b.txt": "" })).await;
+    let project = Project::test(fs, ["/root_a".as_ref()], cx).await;
+    let (multi_workspace, cx) = setup_multi_workspace(&[project], cx);
+    multi_workspace.update(cx, |multi_workspace, _| {
+        multi_workspace.enable_orcal_projects();
+    });
+    let active =
+        multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+
+    for _ in 0..2 {
+        multi_workspace
+            .update_in(cx, |multi_workspace, window, cx| {
+                multi_workspace.restore_orcal_project(PathList::new(&["/root_b"]), window, cx)
+            })
+            .await
+            .expect("restoring a local project should succeed");
+    }
+    multi_workspace.read_with(cx, |multi_workspace, cx| {
+        assert_eq!(multi_workspace.workspace(), &active);
+        assert_eq!(multi_workspace.workspaces().count(), 2);
+        assert!(multi_workspace.workspaces().any(|workspace| {
+            workspace
+                .read(cx)
+                .root_paths(cx)
+                .iter()
+                .any(|path| path.as_ref() == Path::new("/root_b"))
+        }));
     });
 }
 

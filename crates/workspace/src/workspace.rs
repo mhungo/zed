@@ -6960,7 +6960,7 @@ impl Workspace {
     /// workspace's id into the shared `active_workspace_id` cell, which we
     /// simply compare against our own id. A workspace with no shared cell (e.g.
     /// a plain test window) owns its window unconditionally.
-    fn owns_window_chrome(&self) -> bool {
+    pub fn owns_window_chrome(&self) -> bool {
         match &self.active_workspace_id {
             Some(active_workspace_id) => active_workspace_id.get() == self.weak_self.entity_id(),
             None => true,
@@ -10904,6 +10904,7 @@ pub async fn apply_restored_multiworkspace_state(
         sidebar_open,
         project_groups,
         sidebar_state,
+        orcal_local_projects,
         ..
     } = state;
 
@@ -10944,6 +10945,39 @@ pub async fn apply_restored_multiworkspace_state(
                 multi_workspace.restore_project_groups(resolved_groups, cx);
             })
             .ok();
+    }
+
+    for paths in orcal_local_projects
+        .iter()
+        .filter(|paths| !paths.is_empty())
+    {
+        let mut all_directories = true;
+        for path in paths {
+            if !fs
+                .metadata(path)
+                .await
+                .log_err()
+                .flatten()
+                .is_some_and(|metadata| metadata.is_dir)
+            {
+                all_directories = false;
+                break;
+            }
+        }
+        if !all_directories {
+            continue;
+        }
+        match window_handle.update(cx, |multi_workspace, window, cx| {
+            multi_workspace.restore_orcal_project(PathList::new(paths), window, cx)
+        }) {
+            Ok(restore) => {
+                restore.await.log_err();
+            }
+            Err(error) => {
+                log::warn!("Could not restore Orcal projects: {error:#}");
+                return;
+            }
+        }
     }
 
     if *sidebar_open {

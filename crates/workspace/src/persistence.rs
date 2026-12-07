@@ -5574,6 +5574,7 @@ mod tests {
                 project_groups: vec![],
                 sidebar_open: true,
                 sidebar_state: None,
+                orcal_local_projects: vec![],
             },
         )
         .await;
@@ -5586,6 +5587,7 @@ mod tests {
                 project_groups: vec![],
                 sidebar_open: false,
                 sidebar_state: None,
+                orcal_local_projects: vec![],
             },
         )
         .await;

@@ -1,3 +1,5 @@
+mod orcal;
+mod orcal_import;
 mod thread_switcher;
 
 use acp_thread::ThreadStatus;
@@ -39,6 +41,7 @@ use menu::{
     Cancel, Confirm, SelectChild, SelectFirst, SelectLast, SelectNext, SelectParent, SelectPrevious,
 };
 use notifications::status_toast::StatusToast;
+pub use orcal::init as init_orcal;
 use platform_title_bar::{SidebarWindowControls, TitleBarSettings, apply_title_bar_insets};
 use project::project_settings::ProjectSettings;
 use project::{AgentId, AgentRegistryStore, Event as ProjectEvent, WorktreeId};
@@ -112,6 +115,7 @@ enum SerializedSidebarView {
     ThreadList,
     #[serde(alias = "Archive")]
     History,
+    Projects,
 }
 
 #[derive(Clone, Copy)]
@@ -963,6 +967,7 @@ pub struct Sidebar {
     /// its interaction time.
     draft_kinds: HashMap<ThreadId, DraftKind>,
     view: SidebarView,
+    orcal: Option<orcal::Projects>,
     restoring_tasks: HashMap<agent_ui::ThreadId, Task<()>>,
     recent_projects_popover_handle: PopoverMenuHandle<SidebarRecentProjects>,
     project_header_menu_handles: HashMap<usize, PopoverMenuHandle<ContextMenu>>,
@@ -1003,6 +1008,9 @@ impl Sidebar {
                 this.set_width(None, cx);
                 this.serialize(cx);
             }
+            if this.orcal.is_some() {
+                cx.notify();
+            }
         })
         .detach();
 
@@ -1018,8 +1026,10 @@ impl Sidebar {
             window,
             |this, _multi_workspace, event: &MultiWorkspaceEvent, window, cx| match event {
                 MultiWorkspaceEvent::ActiveWorkspaceChanged { .. } => {
-                    this.sync_active_entry_from_active_workspace(cx);
-                    this.replace_archived_panel_thread(window, cx);
+                    if MultiWorkspace::agent_sidebar_enabled(cx) {
+                        this.sync_active_entry_from_active_workspace(cx);
+                        this.replace_archived_panel_thread(window, cx);
+                    }
                     this.schedule_update_entries(false, cx);
                 }
                 MultiWorkspaceEvent::WorkspaceAdded(workspace) => {
@@ -1113,6 +1123,7 @@ impl Sidebar {
             live_thread_statuses: HashMap::new(),
             draft_kinds: HashMap::new(),
             view: SidebarView::default(),
+            orcal: None,
             restoring_tasks: HashMap::new(),
             recent_projects_popover_handle: PopoverMenuHandle::default(),
             project_header_menu_handles: HashMap::new(),
@@ -1179,7 +1190,9 @@ impl Sidebar {
                     this.schedule_update_entries(false, cx);
                 }
                 ProjectEvent::WorktreePathsChanged { old_worktree_paths } => {
-                    this.move_entry_paths(project, old_worktree_paths, cx);
+                    if MultiWorkspace::agent_sidebar_enabled(cx) {
+                        this.move_entry_paths(project, old_worktree_paths, cx);
+                    }
                     this.schedule_update_entries(false, cx);
                 }
                 _ => {}
@@ -1192,6 +1205,17 @@ impl Sidebar {
             &git_store,
             window,
             |this, _, event: &project::git_store::GitStoreEvent, _window, cx| {
+                use project::git_store::GitStoreEvent;
+                if this.showing_projects(cx)
+                    && matches!(
+                        event,
+                        GitStoreEvent::RepositoryAdded
+                            | GitStoreEvent::RepositoryRemoved(_)
+                            | GitStoreEvent::ActiveRepositoryChanged(_)
+                    )
+                {
+                    cx.notify();
+                }
                 if matches!(
                     event,
                     project::git_store::GitStoreEvent::RepositoryUpdated(
@@ -1211,6 +1235,16 @@ impl Sidebar {
             workspace,
             window,
             move |this, workspace, event: &workspace::Event, window, cx| {
+                if this.showing_projects(cx)
+                    && matches!(
+                        event,
+                        workspace::Event::ItemAdded { .. }
+                            | workspace::Event::ItemRemoved { .. }
+                            | workspace::Event::ActiveItemChanged
+                    )
+                {
+                    cx.notify();
+                }
                 if let workspace::Event::PanelAdded(view) = event {
                     if let Ok(agent_panel) = view.clone().downcast::<AgentPanel>() {
                         this.subscribe_to_agent_panel(workspace, &agent_panel, window, cx);
@@ -2201,6 +2235,10 @@ impl Sidebar {
     }
 
     fn schedule_update_entries(&mut self, select_first_after_update: bool, cx: &mut Context<Self>) {
+        if self.showing_projects(cx) {
+            cx.notify();
+            return;
+        }
         if self.update_task.is_some() && !select_first_after_update {
             return;
         }
@@ -2223,7 +2261,7 @@ impl Sidebar {
         let Some(multi_workspace) = self.multi_workspace.upgrade() else {
             return;
         };
-        if !multi_workspace.read(cx).multi_workspace_enabled(cx) {
+        if !MultiWorkspace::agent_sidebar_enabled(cx) {
             return;
         }
 
@@ -3575,7 +3613,11 @@ impl Sidebar {
             return;
         }
 
-        if let SidebarView::Archive(archive) = &self.view {
+        if self.showing_projects(cx) {
+            if let Some(projects) = &self.orcal {
+                projects.filter.focus_handle(cx).focus(window, cx);
+            }
+        } else if let SidebarView::Archive(archive) = &self.view {
             let has_selection = archive.read(cx).has_selection();
             if !has_selection {
                 archive.update(cx, |view, cx| view.focus_filter_editor(window, cx));
@@ -7794,6 +7836,15 @@ impl Sidebar {
                     })),
             )
             .child(div().flex_1())
+            .when(self.orcal.is_some(), |this| {
+                this.child(
+                    Button::new("show-orcal-projects", "Projects").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.open_orcal_projects(window, cx);
+                        },
+                    )),
+                )
+            })
             .child(self.render_recent_projects_button(cx))
     }
 
@@ -8166,7 +8217,8 @@ impl WorkspaceSidebar for Sidebar {
     }
 
     fn is_threads_list_view_active(&self) -> bool {
-        matches!(self.view, SidebarView::ThreadList)
+        self.orcal.as_ref().is_none_or(|projects| !projects.visible)
+            && matches!(self.view, SidebarView::ThreadList)
     }
 
     fn side(&self, cx: &App) -> SidebarSide {
@@ -8184,24 +8236,36 @@ impl WorkspaceSidebar for Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_thread_switcher_impl(select_last, window, cx);
+        if MultiWorkspace::agent_sidebar_enabled(cx) {
+            self.toggle_thread_switcher_impl(select_last, window, cx);
+        }
     }
 
     fn cycle_project(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.cycle_project_impl(forward, window, cx);
+        if self.showing_projects(cx) {
+            self.cycle_orcal_project(forward, window, cx);
+        } else {
+            self.cycle_project_impl(forward, window, cx);
+        }
     }
 
     fn cycle_thread(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.cycle_thread_impl(forward, window, cx);
+        if MultiWorkspace::agent_sidebar_enabled(cx) {
+            self.cycle_thread_impl(forward, window, cx);
+        }
     }
 
-    fn serialized_state(&self, _cx: &App) -> Option<String> {
+    fn serialized_state(&self, cx: &App) -> Option<String> {
         let serialized = SerializedSidebar {
             width: self.width_set_by_user.then(|| f32::from(self.width)),
             width_set_by_user: self.width_set_by_user,
-            active_view: match self.view {
-                SidebarView::ThreadList => SerializedSidebarView::ThreadList,
-                SidebarView::Archive(_) => SerializedSidebarView::History,
+            active_view: if self.showing_projects(cx) {
+                SerializedSidebarView::Projects
+            } else {
+                match self.view {
+                    SidebarView::ThreadList => SerializedSidebarView::ThreadList,
+                    SidebarView::Archive(_) => SerializedSidebarView::History,
+                }
             },
         };
         serde_json::to_string(&serialized).ok()
@@ -8227,6 +8291,9 @@ impl WorkspaceSidebar for Sidebar {
                     this.show_archive(window, cx);
                 });
             }
+            if let Some(projects) = &mut self.orcal {
+                projects.visible = serialized.active_view == SerializedSidebarView::Projects;
+            }
         }
         cx.notify();
     }
@@ -8244,7 +8311,10 @@ impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _titlebar_height = ui::utils::platform_title_bar_height(window);
         let ui_font = theme_settings::setup_ui_font(window, cx);
-        let sticky_header = self.render_sticky_header(window, cx);
+        let showing_projects = self.showing_projects(cx);
+        let sticky_header = (!showing_projects)
+            .then(|| self.render_sticky_header(window, cx))
+            .flatten();
 
         let color = cx.theme().colors();
         let bg = color.background.blend(color.panel_background);
@@ -8256,33 +8326,35 @@ impl Render for Sidebar {
             .id("workspace-sidebar")
             .key_context(self.dispatch_context(window, cx))
             .track_focus(&self.focus_handle)
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::editor_move_down))
-            .on_action(cx.listener(Self::editor_move_up))
-            .on_action(cx.listener(Self::select_first))
-            .on_action(cx.listener(Self::select_last))
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::expand_selected_entry))
-            .on_action(cx.listener(Self::collapse_selected_entry))
-            .on_action(cx.listener(Self::toggle_selected_fold))
-            .on_action(cx.listener(Self::fold_all))
-            .on_action(cx.listener(Self::unfold_all))
-            .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::archive_selected_thread))
-            .on_action(cx.listener(Self::rename_selected_thread))
-            .on_action(cx.listener(Self::new_thread_in_group))
-            .on_action(cx.listener(Self::new_terminal_thread))
-            .on_action(cx.listener(Self::toggle_archive))
-            .on_action(cx.listener(Self::focus_sidebar_filter))
-            .on_action(cx.listener(Self::on_toggle_thread_switcher))
-            .on_action(cx.listener(Self::on_next_project))
-            .on_action(cx.listener(Self::on_previous_project))
-            .on_action(cx.listener(Self::on_next_thread))
-            .on_action(cx.listener(Self::on_previous_thread))
-            .on_action(cx.listener(|this, _: &OpenRecent, window, cx| {
-                this.recent_projects_popover_handle.toggle(window, cx);
-            }))
+            .when(!showing_projects, |this| {
+                this.on_action(cx.listener(Self::select_next))
+                    .on_action(cx.listener(Self::select_previous))
+                    .on_action(cx.listener(Self::editor_move_down))
+                    .on_action(cx.listener(Self::editor_move_up))
+                    .on_action(cx.listener(Self::select_first))
+                    .on_action(cx.listener(Self::select_last))
+                    .on_action(cx.listener(Self::confirm))
+                    .on_action(cx.listener(Self::expand_selected_entry))
+                    .on_action(cx.listener(Self::collapse_selected_entry))
+                    .on_action(cx.listener(Self::toggle_selected_fold))
+                    .on_action(cx.listener(Self::fold_all))
+                    .on_action(cx.listener(Self::unfold_all))
+                    .on_action(cx.listener(Self::cancel))
+                    .on_action(cx.listener(Self::archive_selected_thread))
+                    .on_action(cx.listener(Self::rename_selected_thread))
+                    .on_action(cx.listener(Self::new_thread_in_group))
+                    .on_action(cx.listener(Self::new_terminal_thread))
+                    .on_action(cx.listener(Self::toggle_archive))
+                    .on_action(cx.listener(Self::focus_sidebar_filter))
+                    .on_action(cx.listener(Self::on_toggle_thread_switcher))
+                    .on_action(cx.listener(Self::on_next_project))
+                    .on_action(cx.listener(Self::on_previous_project))
+                    .on_action(cx.listener(Self::on_next_thread))
+                    .on_action(cx.listener(Self::on_previous_thread))
+                    .on_action(cx.listener(|this, _: &OpenRecent, window, cx| {
+                        this.recent_projects_popover_handle.toggle(window, cx);
+                    }))
+            })
             .font(ui_font)
             .map(|el| {
                 let on_left = self.side(cx) == SidebarSide::Left;
@@ -8330,57 +8402,64 @@ impl Render for Sidebar {
             .when(self.side(cx) == SidebarSide::Left, |el| el.border_r_1())
             .when(self.side(cx) == SidebarSide::Right, |el| el.border_l_1())
             .border_color(color.border)
-            .map(|this| match &self.view {
-                SidebarView::ThreadList => this
-                    .child(self.render_sidebar_header(no_open_projects, window, cx))
-                    .map(|this| {
-                        if no_open_projects {
-                            this.child(self.render_empty_state(cx))
-                        } else {
-                            this.child(
-                                v_flex()
-                                    .relative()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .child(
-                                        list(
-                                            self.list_state.clone(),
-                                            cx.processor(Self::render_list_entry),
-                                        )
-                                        .flex_1()
-                                        .size_full(),
-                                    )
-                                    .when(no_search_results, |this| {
-                                        this.child(self.render_no_results(cx))
-                                    })
-                                    .when_some(sticky_header, |this, header| this.child(header))
-                                    .custom_scrollbars(
-                                        Scrollbars::new(ScrollAxes::Vertical)
-                                            .tracked_scroll_handle(&self.list_state),
-                                        window,
-                                        cx,
-                                    ),
-                            )
-                        }
-                    }),
-                SidebarView::Archive(archive_view) => this.child(archive_view.clone()),
-            })
             .map(|this| {
-                let show_acp = self.should_render_acp_import_onboarding(cx);
-                let show_cross_channel = self.should_render_cross_channel_import_onboarding(cx);
-
-                let verbose = *self
-                    .import_banners_use_verbose_labels
-                    .get_or_insert(show_acp && show_cross_channel);
-
-                this.when(show_acp, |this| {
-                    this.child(self.render_acp_import_onboarding(verbose, cx))
+                if showing_projects {
+                    return this
+                        .child(self.render_sidebar_header(true, window, cx))
+                        .child(self.render_orcal_projects(window, cx));
+                }
+                this.map(|this| match &self.view {
+                    SidebarView::ThreadList => this
+                        .child(self.render_sidebar_header(no_open_projects, window, cx))
+                        .map(|this| {
+                            if no_open_projects {
+                                this.child(self.render_empty_state(cx))
+                            } else {
+                                this.child(
+                                    v_flex()
+                                        .relative()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .child(
+                                            list(
+                                                self.list_state.clone(),
+                                                cx.processor(Self::render_list_entry),
+                                            )
+                                            .flex_1()
+                                            .size_full(),
+                                        )
+                                        .when(no_search_results, |this| {
+                                            this.child(self.render_no_results(cx))
+                                        })
+                                        .when_some(sticky_header, |this, header| this.child(header))
+                                        .custom_scrollbars(
+                                            Scrollbars::new(ScrollAxes::Vertical)
+                                                .tracked_scroll_handle(&self.list_state),
+                                            window,
+                                            cx,
+                                        ),
+                                )
+                            }
+                        }),
+                    SidebarView::Archive(archive_view) => this.child(archive_view.clone()),
                 })
-                .when(show_cross_channel, |this| {
-                    this.child(self.render_cross_channel_import_onboarding(verbose, cx))
+                .map(|this| {
+                    let show_acp = self.should_render_acp_import_onboarding(cx);
+                    let show_cross_channel = self.should_render_cross_channel_import_onboarding(cx);
+
+                    let verbose = *self
+                        .import_banners_use_verbose_labels
+                        .get_or_insert(show_acp && show_cross_channel);
+
+                    this.when(show_acp, |this| {
+                        this.child(self.render_acp_import_onboarding(verbose, cx))
+                    })
+                    .when(show_cross_channel, |this| {
+                        this.child(self.render_cross_channel_import_onboarding(verbose, cx))
+                    })
                 })
+                .child(self.render_sidebar_bottom_bar(cx))
             })
-            .child(self.render_sidebar_bottom_bar(cx))
     }
 }
 

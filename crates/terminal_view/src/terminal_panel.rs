@@ -880,7 +880,8 @@ impl TerminalPanel {
                 // Don't steal focus from an open modal (e.g. the command palette):
                 // a background terminal can finish starting up after the user has
                 // moved on, and focusing it would dismiss whatever they opened.
-                let focus_item = !workspace.has_active_modal(window, cx);
+                let focus_item =
+                    workspace.owns_window_chrome() && !workspace.has_active_modal(window, cx);
                 workspace.add_item_to_active_pane(
                     Box::new(terminal_view),
                     None,

@@ -1,9 +1,27 @@
+> [!IMPORTANT]
+> Remove this line to confirm you've reviewed this PR before submitting.
+
 # Zed
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
 [![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
 
 Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+
+## Orcal local build
+
+This fork adds a project sidebar for switching between local projects and their terminal tabs in one Zed window.
+
+On Apple Silicon, install Xcode, Rust via rustup, and `cmake`. Build the fork and launch it with a separate data directory.
+
+```sh
+cargo build --locked -p zed --bin zed
+target/debug/zed --user-data-dir "$HOME/Library/Application Support/Orcal"
+```
+
+Open the Command Palette with `⌘⇧P` and run **orcal: open projects**. Use the folder button to add local directories, or **Import Workspace…** to read a VS Code `.code-workspace` file. The filter accepts names and paths. Use the arrow keys to highlight a result and Enter to select it. **orcal: previous project** returns to the last local project you used.
+
+The Files panel and file finder follow the selected workspace. Use **+** beside **Terminals** to open a terminal tab at the project root. A running shell remains available when you switch projects. To reopen your project list after quitting, use Zed's **Last Session** restore mode. Zed controls which editor and terminal tabs can be restored.
 
 ---
 

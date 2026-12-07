@@ -339,6 +339,7 @@ pub struct MultiWorkspace {
     /// `active_workspace`.
     active_workspace_id: Rc<Cell<EntityId>>,
     sidebar: Option<Box<dyn SidebarHandle>>,
+    orcal_projects_enabled: bool,
     sidebar_open: bool,
     sidebar_overlay: Option<AnyView>,
     pending_bindings_popup: Option<AnyView>,
@@ -401,6 +402,7 @@ impl MultiWorkspace {
             project_groups: Vec::new(),
             active_workspace_id,
             sidebar: None,
+            orcal_projects_enabled: false,
             sidebar_open: false,
             sidebar_overlay: None,
             pending_bindings_popup: None,
@@ -467,7 +469,48 @@ impl MultiWorkspace {
     }
 
     pub fn multi_workspace_enabled(&self, cx: &App) -> bool {
+        self.orcal_projects_enabled || Self::agent_sidebar_enabled(cx)
+    }
+
+    pub fn enable_orcal_projects(&mut self) {
+        self.orcal_projects_enabled = true;
+    }
+
+    pub(crate) fn restore_orcal_project(
+        &mut self,
+        paths: PathList,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        if !self.orcal_projects_enabled
+            || self.workspaces().any(|workspace| {
+                let workspace = workspace.read(cx);
+                workspace.project().read(cx).is_local()
+                    && PathList::new(&workspace.root_paths(cx)) == paths
+            })
+        {
+            return Task::ready(Ok(()));
+        }
+        let workspace =
+            self.find_or_create_local_workspace(paths, None, None, OpenMode::Add, None, window, cx);
+        cx.spawn(async move |_, _| workspace.await.map(|_| ()))
+    }
+
+    pub fn agent_sidebar_enabled(cx: &App) -> bool {
         !DisableAiSettings::get_global(cx).disable_ai && AgentSettings::get_global(cx).enabled
+    }
+
+    pub fn previous_local_workspace(&self, cx: &App) -> Option<Entity<Workspace>> {
+        self.held
+            .iter()
+            .filter(|held| held.workspace != *self.workspace())
+            .filter(|held| {
+                let workspace = held.workspace.read(cx);
+                workspace.project().read(cx).is_local() && !workspace.root_paths(cx).is_empty()
+            })
+            .filter_map(|held| Some((held.activated_at?, &held.workspace)))
+            .max_by_key(|(activated_at, _)| *activated_at)
+            .map(|(_, workspace)| workspace.clone())
     }
 
     pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1583,6 +1626,18 @@ impl MultiWorkspace {
                 .collect::<Vec<_>>(),
             sidebar_open: self.sidebar_open,
             sidebar_state: self.sidebar.as_ref().and_then(|s| s.serialized_state(cx)),
+            orcal_local_projects: if self.orcal_projects_enabled {
+                self.workspaces()
+                    .filter_map(|workspace| {
+                        let workspace = workspace.read(cx);
+                        let roots = workspace.root_paths(cx);
+                        (workspace.project().read(cx).is_local() && !roots.is_empty())
+                            .then(|| roots.iter().map(|root| root.to_path_buf()).collect())
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         };
         let window_id = self.window_id;
         let kvp = db::kvp::KeyValueStore::global(cx);
