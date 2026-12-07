@@ -287,7 +287,7 @@ repl = { workspace = true, features = ["test-support"] }
 
 
 [package.metadata.bundle-dev]
-icon = ["resources/app-icon-dev@2x.png", "resources/app-icon-dev.png"]
+icon = ["resources/orcal-icon@2x.png", "resources/orcal-icon.png"]
 identifier = "dev.zed.Zed-Dev"
 name = "Zed Dev"
 category = "Developer Tool"
@@ -296,7 +296,7 @@ osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["zed"]
 
 [package.metadata.bundle-nightly]
-icon = ["resources/app-icon-nightly@2x.png", "resources/app-icon-nightly.png"]
+icon = ["resources/orcal-icon@2x.png", "resources/orcal-icon.png"]
 identifier = "dev.zed.Zed-Nightly"
 name = "Zed Nightly"
 category = "Developer Tool"
@@ -305,7 +305,7 @@ osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["zed"]
 
 [package.metadata.bundle-preview]
-icon = ["resources/app-icon-preview@2x.png", "resources/app-icon-preview.png"]
+icon = ["resources/orcal-icon@2x.png", "resources/orcal-icon.png"]
 identifier = "dev.zed.Zed-Preview"
 name = "Zed Preview"
 category = "Developer Tool"
@@ -314,7 +314,7 @@ osx_info_plist_exts = ["resources/info/*"]
 osx_url_schemes = ["zed"]
 
 [package.metadata.bundle-stable]
-icon = ["resources/app-icon@2x.png", "resources/app-icon.png"]
+icon = ["resources/orcal-icon@2x.png", "resources/orcal-icon.png"]
 identifier = "dev.zed.Zed"
 name = "Zed"
 category = "Developer Tool"

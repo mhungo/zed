@@ -13,25 +13,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(10);
 const RECEIVE_TIMEOUT: Duration = Duration::from_millis(35);
 const SEND_TIMEOUT: Duration = Duration::from_millis(20);
 const USER_BLOCK: u16 = 100;
+const ORCAL_PORT_BASE: u16 = 44_137;
 
 fn address() -> SocketAddr {
-    // These port numbers are offset by the user ID to avoid conflicts between
-    // different users on the same machine. In addition to that the ports for each
-    // release channel are spaced out by 100 to avoid conflicts between different
-    // users running different release channels on the same machine. This ends up
-    // interleaving the ports between different users and different release channels.
-    //
-    // On macOS user IDs start at 501 and on Linux they start at 1000. The first user
-    // on a Mac with ID 501 running a dev channel build will use port 44238, and the
-    // second user with ID 502 will use port 44239, and so on. User 501 will use ports
-    // 44338, 44438, and 44538 for the preview, stable, and nightly channels,
-    // respectively. User 502 will use ports 44339, 44439, and 44539 for the preview,
-    // stable, and nightly channels, respectively.
+    // Keep Orcal's single-instance handshake separate from Zed's port range.
     let port = match *release_channel::RELEASE_CHANNEL {
-        ReleaseChannel::Dev => 43737,
-        ReleaseChannel::Preview => 43737 + USER_BLOCK,
-        ReleaseChannel::Stable => 43737 + (2 * USER_BLOCK),
-        ReleaseChannel::Nightly => 43737 + (3 * USER_BLOCK),
+        ReleaseChannel::Dev => ORCAL_PORT_BASE,
+        ReleaseChannel::Preview => ORCAL_PORT_BASE + USER_BLOCK,
+        ReleaseChannel::Stable => ORCAL_PORT_BASE + (2 * USER_BLOCK),
+        ReleaseChannel::Nightly => ORCAL_PORT_BASE + (3 * USER_BLOCK),
     };
     let uid = getuid().as_raw();
     // Ensure that the user ID is not too large to avoid overflow when
@@ -46,10 +36,10 @@ fn address() -> SocketAddr {
 
 fn instance_handshake() -> &'static str {
     match *release_channel::RELEASE_CHANNEL {
-        ReleaseChannel::Dev => "Zed Editor Dev Instance Running",
-        ReleaseChannel::Nightly => "Zed Editor Nightly Instance Running",
-        ReleaseChannel::Preview => "Zed Editor Preview Instance Running",
-        ReleaseChannel::Stable => "Zed Editor Stable Instance Running",
+        ReleaseChannel::Dev => "Orcal Editor Dev Instance Running",
+        ReleaseChannel::Nightly => "Orcal Editor Nightly Instance Running",
+        ReleaseChannel::Preview => "Orcal Editor Preview Instance Running",
+        ReleaseChannel::Stable => "Orcal Editor Stable Instance Running",
     }
 }
 

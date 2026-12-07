@@ -12,11 +12,11 @@ Welcome to Zed, a high-performance, multiplayer code editor from the creators of
 
 This fork adds a project sidebar for switching between local projects and their terminal tabs in one Zed window.
 
-On Apple Silicon, install Xcode, Rust via rustup, and `cmake`. Build the fork and launch it with a separate data directory.
+On Apple Silicon, install Xcode, Rust via rustup, and `cmake`. Build and open the local app with the Orcal icon. The launcher uses a separate data directory.
 
 ```sh
-cargo build --locked -p zed --bin zed
-target/debug/zed --user-data-dir "$HOME/Library/Application Support/Orcal"
+script/bundle-orcal-local
+open target/debug/Orcal.app
 ```
 
 Open the Command Palette with `⌘⇧P` and run **orcal: open projects**. Use the folder button to add local directories, or **Import Workspace…** to read a VS Code `.code-workspace` file. The filter accepts names and paths. Use the arrow keys to highlight a result and Enter to select it. **orcal: previous project** returns to the last local project you used.

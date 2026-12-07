@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Orcal app icon</title>
+  <path fill="#11243A" d="M77 17h102c38 0 60 22 60 60v102c0 38-22 60-60 60H77c-38 0-60-22-60-60V77c0-38 22-60 60-60Z"/>
+  <path fill="none" stroke="#EBFAFA" stroke-width="20" stroke-linecap="round" d="M164 78a60 60 0 1 0 0 100"/>
+  <path fill="none" stroke="#63E2D7" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" d="m114 108 20 20-20 20m47-20h31"/>
+</svg>
