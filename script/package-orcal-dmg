@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+import pathlib
+import plistlib
+import subprocess
+import sys
+import tempfile
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def package(source_app, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        raise FileExistsError(destination)
+
+    with tempfile.TemporaryDirectory(prefix=".orcal-dmg-", dir=destination.parent) as staging:
+        staging = pathlib.Path(staging)
+        contents = staging / "contents"
+        contents.mkdir()
+        app = contents / "Orcal.app"
+        run("ditto", source_app, app)
+        binary = app / "Contents/MacOS/zed"
+        run("strip", "-x", binary)
+        run("codesign", "--force", "--sign", "-", binary)
+        run("codesign", "--force", "--sign", "-", app)
+        (contents / "Applications").symlink_to("/Applications", target_is_directory=True)
+
+        image = staging / destination.name
+        run("hdiutil", "create", "-quiet", "-fs", "HFS+", "-volname", "Orcal",
+            "-srcfolder", contents, "-format", "UDZO", image)
+        run("hdiutil", "verify", image)
+
+        mount = staging / "mounted"
+        mount.mkdir()
+        run("hdiutil", "attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", mount, image)
+        try:
+            mounted_app = mount / "Orcal.app"
+            run("codesign", "--verify", "--deep", "--strict", mounted_app)
+            info = plistlib.loads((mounted_app / "Contents/Info.plist").read_bytes())
+            icon = mounted_app / "Contents/Resources" / info["CFBundleIconFile"]
+            if icon.read_bytes()[:4] != b"icns":
+                raise ValueError("Invalid Orcal icon in the app bundle")
+            if (mount / "Applications").readlink() != pathlib.Path("/Applications"):
+                raise ValueError("Invalid Applications shortcut")
+            mounted_binary = mounted_app / "Contents/MacOS/zed"
+            if subprocess.check_output(["lipo", "-archs", mounted_binary]).strip() != b"arm64":
+                raise ValueError("Orcal release requires an arm64 binary")
+            if b"orcal::OpenProjects" not in subprocess.check_output([mounted_binary, "--dump-all-actions"]):
+                raise ValueError("Orcal actions missing from the packaged binary")
+        finally:
+            run("hdiutil", "detach", "-quiet", mount)
+
+        image.rename(destination)
+
+    print(destination)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3 or not sys.argv[2].endswith(".dmg"):
+        sys.exit(f"Usage: {sys.argv[0]} path/to/Orcal.app path/to/Orcal.dmg")
+    package(pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(sys.argv[2]).resolve())

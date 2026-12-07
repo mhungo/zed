@@ -1,0 +1,111 @@
+name: Orcal macOS release
+
+on:
+  push:
+    branches: [orcal]
+    paths:
+      - .github/workflows/orcal-release.yml
+      - script/bundle-orcal-local
+      - script/package-orcal-dmg
+    tags: ['orcal-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orcal-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'mhungo/zed'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Determine artifact version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if ! [[ "$GITHUB_REF_NAME" =~ ^orcal-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo 'Expected an Orcal release tag such as orcal-v1.31.0' >&2
+              exit 1
+            fi
+            version=${GITHUB_REF_NAME#orcal-v}
+          else
+            version=${GITHUB_SHA:0:7}
+          fi
+          echo "name=Orcal-${version}-macOS-arm64" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare macOS build tools
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          if ! command -v cmake >/dev/null; then
+            brew install cmake
+          fi
+          if ! xcrun metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun metal --version
+          fi
+          rustc --version
+          df -h .
+
+      - name: Build Orcal
+        run: script/bundle-orcal-local --release
+
+      - name: Package and verify disk image
+        env:
+          ARTIFACT_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          script/package-orcal-dmg target/release/Orcal.app "dist/${ARTIFACT_NAME}.dmg"
+          cd dist
+          shasum -a 256 "${ARTIFACT_NAME}.dmg" > "${ARTIFACT_NAME}.dmg.sha256"
+
+      - name: Upload build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: orcal-macos-arm64
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: orcal-macos-arm64
+          path: dist
+
+      - name: Create GitHub release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum --check ./*.sha256
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft'); then
+            if [[ "$draft" != true ]]; then
+              echo 'This tag already has a published release.' >&2
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" ./*.dmg ./*.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" ./*.dmg ./*.sha256 \
+              --verify-tag --draft --title "Orcal ${GITHUB_REF_NAME#orcal-v}" \
+              --notes 'macOS Apple Silicon. Open the DMG and drag Orcal to Applications. The app is ad hoc signed and has not been notarized by Apple.'
+          fi

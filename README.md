@@ -23,6 +23,22 @@ Open the Command Palette with `⌘⇧P` and run **orcal: open projects**. Use th
 
 The Files panel and file finder follow the selected workspace. Use **+** beside **Terminals** to open a terminal tab at the project root. A running shell remains available when you switch projects. To reopen your project list after quitting, use Zed's **Last Session** restore mode. Zed controls which editor and terminal tabs can be restored.
 
+### Orcal releases
+
+Push a tag such as `orcal-v1.31.0` from the commit you want to release. The **Orcal macOS release** workflow builds an Apple Silicon DMG, verifies it, and attaches it with a SHA-256 checksum to a draft GitHub release. Review and publish the draft from the Releases page. The build uses ad hoc signing and has not been notarized by Apple.
+
+```sh
+git tag orcal-v1.31.0
+git push fork refs/tags/orcal-v1.31.0
+```
+
+To package a release locally, run these commands on an Apple Silicon Mac.
+
+```sh
+script/bundle-orcal-local --release
+script/package-orcal-dmg target/release/Orcal.app target/dist/Orcal-macOS-arm64.dmg
+```
+
 ---
 
 ### Installation
